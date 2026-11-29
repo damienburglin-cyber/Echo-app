@@ -623,6 +623,85 @@ public class MainActivity extends Activity {
         return o;
     }
 
+    /* ---------- GlobalExam sign-in (0.8, option 2 of 29/11) ----------
+       The email and password are typed by Damien in the app's own dialog and kept encrypted (SecretStore).
+       Echo can only ask the app to sign in: the app fills the form itself, and only on a https://*.global-exam.com
+       page. While a password is typed in the page, the app refuses to read the page for Echo (web.text, web.tree,
+       web.run), so Echo can never read it back. */
+    private boolean guardChecked = false;
+
+    /* true when the request is handled here (refused, or re-run once the page is checked) */
+    private boolean guard(String id, JavaScriptReplyProxy r, Runnable again) {
+        if (guardChecked) { guardChecked = false; return false; }
+        web.evaluateJavascript("(() => [...document.querySelectorAll('input[type=password]')].some(i => i.value && i.value.length > 0))()", v -> {
+            if ("true".equals(v)) { reply(r, put(res(id, false), "err", "password_on_page")); return; }
+            guardChecked = true;
+            again.run();
+        });
+        return true;
+    }
+
+    /* GlobalExam's sign-in pages live on their own host (auth.global-exam.com): reaching one is always a fresh
+       page, so no script Echo ran earlier can still be listening there. The app fills only there, and Echo may not
+       run scripts there (web.run is refused), so nothing can catch the password as it is typed. */
+    static boolean geAuthHost(String url) {
+        try {
+            Uri u = Uri.parse(url);
+            String h = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+            return "https".equals(u.getScheme()) && h.endsWith(".global-exam.com") && (h.startsWith("auth.") || h.contains(".auth."));
+        } catch (Exception e) { return false; }
+    }
+
+    private void geSignIn(String id, JavaScriptReplyProxy r) {
+        String[] c = SecretStore.load(this);
+        if (c == null) { reply(r, put(res(id, false), "err", "no_credentials")); return; }
+        String url = web.getUrl();
+        if (url == null || !geAuthHost(url)) { reply(r, put(res(id, false), "err", "not_signin_page")); return; }
+        String js = asset("ge_login.js") + "\n;window.__echoLogin(" + JSONObject.quote(c[0]) + ", " + JSONObject.quote(c[1]) + ")";
+        c[1] = null;
+        web.evaluateJavascript(js, v -> reply(r, put(res(id, true), "step", unquote(v))));
+    }
+
+    private void geCredentials(String id, JavaScriptReplyProxy r) {
+        final boolean[] done = { false };
+        final Runnable answer = () -> { if (done[0]) return; done[0] = true; reply(r, put(res(id, true), "saved", SecretStore.has(this))); };
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(56, 24, 56, 0);
+        TextView hint = new TextView(this);
+        hint.setText("Echo signs you in to GlobalExam with these. They are encrypted and kept on this phone only; Echo never sees them.");
+        EditText mail = new EditText(this);
+        mail.setHint("GlobalExam email");
+        mail.setSingleLine(true);
+        mail.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+        mail.setText(SecretStore.email(this));
+        EditText pass = new EditText(this);
+        pass.setHint(SecretStore.has(this) ? "Password saved. Type it again to change it" : "GlobalExam password");
+        pass.setSingleLine(true);
+        pass.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(hint); box.addView(mail); box.addView(pass);
+        AlertDialog d = new AlertDialog.Builder(this)
+            .setTitle("GlobalExam sign-in")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", (x, w) -> answer.run())
+            .setNeutralButton("Remove", (x, w) -> { SecretStore.clear(this); answer.run(); })
+            .setOnCancelListener(x -> answer.run())
+            .create();
+        d.setOnShowListener(x -> d.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String e = mail.getText().toString().trim(), p = pass.getText().toString();
+            if (p.isEmpty() && SecretStore.has(this)) { String[] old = SecretStore.load(this); p = old == null ? "" : old[1]; }
+            if (!e.contains("@") || p.isEmpty()) { Toast.makeText(this, "Type your GlobalExam email and password", Toast.LENGTH_LONG).show(); return; }
+            try { SecretStore.save(this, e, p); }
+            catch (Exception ex) { Toast.makeText(this, "This phone couldn't encrypt it. Nothing was saved", Toast.LENGTH_LONG).show(); return; }
+            pass.setText("");
+            Toast.makeText(this, "Saved on this phone", Toast.LENGTH_SHORT).show();
+            d.dismiss();
+            answer.run();
+        }));
+        d.show();
+    }
+
     /* Bridge protocol: the page posts {"id", "cmd", ...}; the app answers {"id", "ok", ...}, sometimes later. */
     private void handle(String json, JavaScriptReplyProxy r) {
         String id = "";
@@ -636,8 +715,8 @@ public class MainActivity extends Activity {
                     JSONArray apps = new JSONArray();
                     for (String[] a : APPS) if (getPackageManager().getLaunchIntentForPackage(a[1]) != null) apps.put(new JSONObject().put("id", a[0]).put("name", a[2]));
                     JSONArray cmds = new JSONArray();
-                    for (String c : new String[] { "hello", "openApp", "openUrl", "copy", "web.open", "web.text", "web.tree", "web.run", "web.click", "web.select", "web.type", "web.show", "web.hide", "voice.voices", "voice.say", "voice.stop", "voice.listen", "voice.stopListen", "voice.azureSetup" }) cmds.put(c);
-                    reply(r, out.put("app", VERSION).put("apps", apps).put("cmds", cmds));
+                    for (String c : new String[] { "hello", "openApp", "openUrl", "copy", "web.open", "web.text", "web.tree", "web.run", "web.click", "web.select", "web.type", "web.show", "web.hide", "voice.voices", "voice.say", "voice.stop", "voice.listen", "voice.stopListen", "voice.azureSetup", "ge.credentials", "ge.signIn" }) cmds.put(c);
+                    reply(r, out.put("app", VERSION).put("apps", apps).put("cmds", cmds).put("geCreds", SecretStore.has(this)));
                     return;
                 }
                 case "openApp": {
@@ -673,6 +752,7 @@ public class MainActivity extends Activity {
                 case "web.text": {
                     int max = Math.max(200, Math.min(in.optInt("max", 20000), 60000));
                     final String fid = id;
+                    if (guard(fid, r, () -> handle(json, r))) return;
                     web.evaluateJavascript("(() => 'URL: ' + location.href + '\\nTitle: ' + document.title + '\\n---\\n' + ((document.body && document.body.innerText) || ''))()",
                         v -> reply(r, put(res(fid, true), "text", cut(unquote(v), max))));
                     return;
@@ -680,6 +760,7 @@ public class MainActivity extends Activity {
                 case "web.tree": {
                     int max = Math.max(200, Math.min(in.optInt("max", 40000), 80000));
                     final String fid = id;
+                    if (guard(fid, r, () -> handle(json, r))) return;
                     web.evaluateJavascript(asset("tree.js"), v -> reply(r, put(res(fid, true), "text", cut(unquote(v), max))));
                     return;
                 }
@@ -688,6 +769,8 @@ public class MainActivity extends Activity {
                        Lets Echo carry its own page reader, so most fixes don't need a new app. */
                     int max = Math.max(200, Math.min(in.optInt("max", 40000), 80000));
                     final String fid = id;
+                    if (web.getUrl() != null && geAuthHost(web.getUrl())) { reply(r, put(res(fid, false), "err", "signin_page")); return; }
+                    if (guard(fid, r, () -> handle(json, r))) return;
                     web.evaluateJavascript(in.optString("js"), v -> {
                         String t;
                         try { Object o = new JSONTokener(v).nextValue(); t = o instanceof String ? (String) o : String.valueOf(o); } catch (Exception e) { t = String.valueOf(v); }
@@ -730,6 +813,8 @@ public class MainActivity extends Activity {
                     reply(r, out); return;
                 }
                 case "voice.azureSetup": azureSetup(id, r); return;
+                case "ge.credentials": geCredentials(id, r); return;
+                case "ge.signIn": geSignIn(id, r); return;
                 case "voice.listen": listen(id, in, r); return;
                 case "voice.stopListen": if (recognizer != null) recognizer.stopListening(); reply(r, out); return;
                 case "web.show": showWeb(true); reply(r, out); return;

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 0.8: the encrypted GlobalExam sign-in never leaves the phone (its key can't anyway). -->
+<data-extraction-rules>
+    <cloud-backup><exclude domain="sharedpref" path="echo_secure.xml" /></cloud-backup>
+    <device-transfer><exclude domain="sharedpref" path="echo_secure.xml" /></device-transfer>
+</data-extraction-rules>
