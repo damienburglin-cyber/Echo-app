@@ -3,6 +3,9 @@
 The newest version comes first. The release workflow copies the section of the
 version it publishes into the release notes, which the app shows in its update dialog.
 
+## 0.8.0
+GlobalExam sign-in by the app: in Echo, GlobalExam › Save my GlobalExam sign-in opens a box for your email and password. The app keeps them encrypted on this phone (never in backups) and fills GlobalExam's sign-in page itself when you are signed out; Echo never sees them. Remove them from the same box at any time.
+
 ## 0.7.0
 Natural voices: the same human-sounding voices as Microsoft Edge's "Read aloud", through your own free Azure Speech key. In Echo, Voice options › Set up natural voices opens a box where you paste the key; it is checked with Azure and kept on this phone only (Echo never sees it). If Azure doesn't answer (no internet, monthly quota used up), the phone's voice says the line at once.
 
